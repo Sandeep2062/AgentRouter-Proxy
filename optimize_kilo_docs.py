@@ -11,11 +11,19 @@ Cleans, structures, and optimizes the raw Crawl4AI markdown scrape of Kilo docum
 
 import os
 import re
+import shutil
 import sys
 from collections import defaultdict
 
+def extract_clean_url(raw_url):
+    """Extract clean URL even if formatted as Markdown link [title](url) or [url](url)."""
+    raw = raw_url.strip()
+    m = re.search(r"https?://[^\s\)\]]+", raw)
+    return m.group(0) if m else raw
+
 def slugify(url):
-    s = url.replace("https://kilo.ai/docs", "").strip("/")
+    clean_u = extract_clean_url(url)
+    s = clean_u.replace("https://kilo.ai/docs", "").strip("/")
     if not s:
         return "overview-index"
     return "source-" + re.sub(r"[^a-zA-Z0-9_-]", "-", s).lower()
@@ -26,7 +34,8 @@ def clean_title(title):
     return t.strip()
 
 def categorize(url):
-    path = url.replace("https://kilo.ai/docs", "").strip("/")
+    clean_u = extract_clean_url(url)
+    path = clean_u.replace("https://kilo.ai/docs", "").strip("/")
     parts = path.split("/")
     if not path:
         return "0. Overview & Core Documentation"
@@ -45,8 +54,18 @@ def categorize(url):
     }
     return mapping.get(cat, "11. Other Guides")
 
-def process():
-    input_path = "docs_kilo.md"
+def process(output_path="docs_kilo.md", raw_backup_path="docs_kilo.raw.md"):
+    # Determine input path: prefer raw backup if it exists, otherwise fall back to output_path
+    if os.path.exists(raw_backup_path):
+        input_path = raw_backup_path
+    elif os.path.exists(output_path):
+        print(f"Creating backup of raw scrape at {raw_backup_path}...")
+        shutil.copyfile(output_path, raw_backup_path)
+        input_path = raw_backup_path
+    else:
+        print(f"Error: Neither {raw_backup_path} nor {output_path} found.", file=sys.stderr)
+        return
+
     print(f"Reading {input_path}...")
     with open(input_path, "r", encoding="utf-8", errors="ignore") as f:
         content = f.read()
@@ -59,7 +78,7 @@ def process():
 
     for idx, p in enumerate(raw_pages, 1):
         lines = p.strip().split("\n")
-        url = lines[0].strip()
+        url = extract_clean_url(lines[0])
 
         # Find main h1 or h2
         h1_idx = None
@@ -102,6 +121,22 @@ def process():
                 break
 
         body_lines = lines[start_idx:end_idx]
+
+        # Strip any trailing anchors, horizontal rules, or empty lines from previous runs
+        while body_lines and (
+            body_lines[-1].strip() == "---"
+            or re.match(r"^<a id=.*?></a>$", body_lines[-1].strip())
+            or not body_lines[-1].strip()
+        ):
+            body_lines.pop()
+
+        # Strip any leading anchors or empty lines
+        while body_lines and (
+            re.match(r"^<a id=.*?></a>$", body_lines[0].strip())
+            or not body_lines[0].strip()
+        ):
+            body_lines.pop(0)
+
         raw_body = "\n".join(body_lines).strip()
 
         # Clean excessive blank lines (more than 2 -> 2)
@@ -161,14 +196,6 @@ def process():
 
     final_text = "\n".join(output)
 
-    output_path = "docs_kilo.md"
-    raw_backup_path = "docs_kilo.raw.md"
-
-    # Backup raw
-    if not os.path.exists(raw_backup_path):
-        print(f"Creating backup of raw scrape at {raw_backup_path}...")
-        os.replace("docs_kilo.md", raw_backup_path)
-    
     print(f"Writing optimized docs to {output_path}...")
     with open(output_path, "w", encoding="utf-8") as f:
         f.write(final_text)

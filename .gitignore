@@ -11,6 +11,7 @@
 *.sln.docstates
 *.env
 blocked-requests.log
+docs_kilo.raw.md
 __pycache__/
 *.py[cod]
 .pytest_cache/
